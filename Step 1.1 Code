@@ -1,0 +1,893 @@
+# ====================================================================
+# STEP 1.1: UNDERSTAND YOUR MULTI-DIMENSIONAL DATA
+# Complete Data Profiling and Quality Assessment for 24 Mantra Organic
+# ====================================================================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from scipy import stats
+import warnings
+warnings.filterwarnings('ignore')
+
+# Set display options for better readability
+pd.set_option('display.max_columns', None)
+pd.set_option('display.width', None)
+pd.set_option('display.max_colwidth', None)
+
+# ====================================================================
+# CONFIGURATION
+# ====================================================================
+
+FILE_PATH = r"D:\1. Project\Advance Discount Planning\Jaggery Powder New List - BlinkiT X Bangalore.xlsx"
+BRAND_NAME = "24 Mantra Organic"  # Your brand
+OUTPUT_REPORT_PATH = r"D:\1. Project\Advance Discount Planning\Data_Quality_Report.txt"
+OUTPUT_CHART_PATH = r"D:\1. Project\Advance Discount Planning\Data_Quality_Dashboard.png"
+
+print("="*80)
+print("STEP 1.1: DATA QUALITY AND PROFILING ANALYSIS")
+print("24 Mantra Organic - Discount Optimization Project")
+print("="*80)
+
+# ====================================================================
+# 1. LOAD AND INITIAL INSPECTION
+# ====================================================================
+
+print("\n[1/9] Loading data...")
+
+try:
+    df = pd.read_excel(FILE_PATH)
+    print(f"✓ Data loaded successfully")
+    print(f"  - Total records: {len(df):,}")
+    print(f"  - Total columns: {len(df.columns)}")
+except Exception as e:
+    print(f"✗ Error loading data: {e}")
+    raise
+
+# Display column names
+print("\nAvailable columns:")
+for i, col in enumerate(df.columns, 1):
+    print(f"  {i:2d}. {col}")
+
+# ====================================================================
+# 2. DATA STRUCTURE ANALYSIS
+# ====================================================================
+
+print("\n[2/9] Analyzing data structure...")
+
+# Convert DATE column to datetime if it exists
+if 'DATE' in df.columns:
+    df['DATE'] = pd.to_datetime(df['DATE'])
+    print(f"✓ Date range: {df['DATE'].min()} to {df['DATE'].max()}")
+    print(f"  - Number of unique dates: {df['DATE'].nunique()}")
+    
+    # Create MONTH column for analysis
+    df['MONTH'] = df['DATE'].dt.to_period('M')
+    print(f"  - Number of months: {df['MONTH'].nunique()}")
+else:
+    print("⚠️  'DATE' column not found")
+
+# Basic info
+print(f"\nData Types:")
+print(df.dtypes)
+
+print(f"\nMemory Usage:")
+print(f"  Total: {df.memory_usage(deep=True).sum() / 1024**2:.2f} MB")
+
+# ====================================================================
+# 3. SEPARATE BRAND DATA (24 Mantra) vs COMPETITORS
+# ====================================================================
+
+print("\n[3/9] Separating brand vs competitor data...")
+
+# Identify your brand vs competitors
+df['IS_OUR_BRAND'] = df['BRAND'].str.contains(BRAND_NAME, case=False, na=False)
+
+our_brand_df = df[df['IS_OUR_BRAND'] == True].copy()
+competitor_df = df[df['IS_OUR_BRAND'] == False].copy()
+
+print(f"\n✓ Data separated:")
+print(f"  - {BRAND_NAME} records: {len(our_brand_df):,} ({len(our_brand_df)/len(df)*100:.1f}%)")
+print(f"  - Competitor records: {len(competitor_df):,} ({len(competitor_df)/len(df)*100:.1f}%)")
+
+if len(our_brand_df) == 0:
+    print(f"\n⚠️  WARNING: No records found for '{BRAND_NAME}'")
+    print("   Available brands in dataset:")
+    print(df['BRAND'].value_counts())
+    raise ValueError(f"Please check the BRAND_NAME configuration. No '{BRAND_NAME}' found.")
+
+# Show brand breakdown
+print(f"\nBrand Distribution:")
+brand_counts = df['BRAND'].value_counts()
+for brand, count in brand_counts.items():
+    marker = "★" if BRAND_NAME.lower() in brand.lower() else " "
+    print(f"  {marker} {brand}: {count:,} records ({count/len(df)*100:.1f}%)")
+
+# Competitor brands list
+competitor_brands = competitor_df['BRAND'].unique()
+print(f"\nCompetitor Brands ({len(competitor_brands)}):")
+for i, brand in enumerate(competitor_brands, 1):
+    print(f"  {i}. {brand}")
+
+# ====================================================================
+# 4. DATA COMPLETENESS ANALYSIS
+# ====================================================================
+
+print("\n[4/9] Analyzing data completeness...")
+
+def check_completeness(dataframe, name):
+    """Check missing values and completeness"""
+    print(f"\n  {name}:")
+    
+    total_cells = len(dataframe) * len(dataframe.columns)
+    missing_cells = dataframe.isnull().sum().sum()
+    completeness = (1 - missing_cells / total_cells) * 100
+    
+    print(f"    Overall Completeness: {completeness:.2f}%")
+    
+    # Column-wise missing percentage
+    missing_pct = (dataframe.isnull().sum() / len(dataframe) * 100).sort_values(ascending=False)
+    
+    if missing_pct.max() > 0:
+        print(f"\n    Columns with missing data:")
+        for col, pct in missing_pct[missing_pct > 0].items():
+            status = "🚨" if pct > 30 else "⚠️ " if pct > 10 else "  "
+            missing_count = dataframe[col].isnull().sum()
+            print(f"      {status}{col}: {pct:.2f}% missing ({missing_count:,} records)")
+    else:
+        print(f"    ✓ No missing values detected!")
+    
+    return completeness, missing_pct
+
+# Check completeness for both datasets
+brand_completeness, brand_missing = check_completeness(our_brand_df, f"{BRAND_NAME} Data")
+competitor_completeness, comp_missing = check_completeness(competitor_df, "Competitor Data")
+
+# ====================================================================
+# 5. KEY METRICS AVAILABILITY CHECK
+# ====================================================================
+
+print("\n[5/9] Checking key metrics availability...")
+
+# Define expected columns for 24 Mantra
+REQUIRED_BRAND_METRICS = {
+    'Revenue': 'OFFTAKE_MRP',
+    'Quantity': 'OFFTAKE_QTY',
+    'Discount %': 'WT_DISCOUNT_PCT',
+    'Availability %': 'WT_AVAILABILITY_PCT',
+    'Selling Price': 'Selling Price',
+    'MRP': 'MRP',
+    'Ad SOV': 'MONTHLY_AD_SOV',
+    'Organic SOV': 'MONTHLY_ORGANIC_SOV',
+    'Overall SOV': 'MONTHLY_OVERALL_SOV',
+    'Category Share': 'MONTHLY_CAT_SHARE_MRP'
+}
+
+REQUIRED_COMPETITOR_METRICS = {
+    'Selling Price': 'Selling Price',
+    'Category Share': 'MONTHLY_CAT_SHARE_MRP'
+}
+
+print(f"\n  24 Mantra Organic Metrics:")
+brand_metrics_status = {}
+for label, col in REQUIRED_BRAND_METRICS.items():
+    if col in our_brand_df.columns:
+        non_null = our_brand_df[col].notna().sum()
+        pct_available = (non_null / len(our_brand_df)) * 100
+        status = "✓" if pct_available >= 90 else "⚠️ " if pct_available >= 70 else "✗"
+        print(f"    {status} {label} ({col}): {pct_available:.1f}% available")
+        brand_metrics_status[col] = pct_available >= 70
+    else:
+        print(f"    ✗ {label} ({col}): MISSING COLUMN")
+        brand_metrics_status[col] = False
+
+print(f"\n  Competitor Metrics:")
+comp_metrics_status = {}
+for label, col in REQUIRED_COMPETITOR_METRICS.items():
+    if col in competitor_df.columns:
+        non_null = competitor_df[col].notna().sum()
+        pct_available = (non_null / len(competitor_df)) * 100
+        status = "✓" if pct_available >= 90 else "⚠️ " if pct_available >= 70 else "✗"
+        print(f"    {status} {label} ({col}): {pct_available:.1f}% available")
+        comp_metrics_status[col] = pct_available >= 70
+    else:
+        print(f"    ✗ {label} ({col}): MISSING COLUMN")
+        comp_metrics_status[col] = False
+
+# ====================================================================
+# 6. VARIABLE DISTRIBUTION ANALYSIS (FOR 24 MANTRA)
+# ====================================================================
+
+print("\n[6/9] Analyzing variable distributions for 24 Mantra Organic...")
+
+def analyze_variable_distribution(df, column_name, min_unique=5):
+    """Analyze distribution and variation of a variable"""
+    
+    if column_name not in df.columns:
+        return None
+    
+    data = df[column_name].dropna()
+    
+    if len(data) == 0:
+        return {
+            'name': column_name,
+            'status': '✗ No data',
+            'count': 0,
+            'unique': 0,
+            'min': None,
+            'max': None,
+            'mean': None,
+            'std': None,
+            'variation_sufficient': False
+        }
+    
+    stats_dict = {
+        'name': column_name,
+        'count': len(data),
+        'unique': data.nunique(),
+        'min': data.min(),
+        'max': data.max(),
+        'mean': data.mean(),
+        'median': data.median(),
+        'std': data.std(),
+        'cv': (data.std() / data.mean() * 100) if data.mean() != 0 else 0,
+    }
+    
+    # Check if variation is sufficient
+    stats_dict['variation_sufficient'] = (stats_dict['unique'] >= min_unique)
+    
+    # Status
+    if stats_dict['variation_sufficient']:
+        stats_dict['status'] = '✓ Good'
+    else:
+        stats_dict['status'] = f'⚠️  Only {stats_dict["unique"]} unique values'
+    
+    return stats_dict
+
+# Analyze key variables for 24 Mantra
+print("\n  Key Variables Analysis:")
+
+variables_to_check = {
+    'OFFTAKE_MRP': {'min_unique': 5, 'label': 'Revenue (Offtake MRP)'},
+    'OFFTAKE_QTY': {'min_unique': 5, 'label': 'Quantity Sold'},
+    'WT_DISCOUNT_PCT': {'min_unique': 8, 'label': 'Discount %'},
+    'WT_AVAILABILITY_PCT': {'min_unique': 5, 'label': 'Availability %'},
+    'MONTHLY_AD_SOV': {'min_unique': 5, 'label': 'Ad SOV %'},
+    'MONTHLY_OVERALL_SOV': {'min_unique': 5, 'label': 'Overall SOV %'},
+    'MONTHLY_ORGANIC_SOV': {'min_unique': 5, 'label': 'Organic SOV %'},
+    'Selling Price': {'min_unique': 5, 'label': 'Selling Price'},
+    'MONTHLY_CAT_SHARE_MRP': {'min_unique': 3, 'label': 'Category Share (MRP)'}
+}
+
+distribution_results = {}
+
+for var, config in variables_to_check.items():
+    result = analyze_variable_distribution(our_brand_df, var, config['min_unique'])
+    if result:
+        distribution_results[var] = result
+        print(f"\n    {config['label']} ({var}):")
+        print(f"      Status: {result['status']}")
+        print(f"      Count: {result['count']:,} | Unique values: {result['unique']}")
+        if result['count'] > 0:
+            print(f"      Range: {result['min']:.2f} to {result['max']:.2f}")
+            print(f"      Mean: {result['mean']:.2f} | Median: {result['median']:.2f}")
+            print(f"      Std Dev: {result['std']:.2f} | CV: {result['cv']:.1f}%")
+
+# ====================================================================
+# 7. CORRELATION AND CONFOUNDING CHECK
+# ====================================================================
+
+print("\n[7/9] Checking for correlation and confounding...")
+
+# Select numeric columns for correlation
+numeric_cols = ['WT_DISCOUNT_PCT', 'WT_AVAILABILITY_PCT', 'MONTHLY_AD_SOV', 
+                'MONTHLY_OVERALL_SOV', 'MONTHLY_ORGANIC_SOV', 'OFFTAKE_MRP', 
+                'OFFTAKE_QTY', 'Selling Price', 'MONTHLY_CAT_SHARE_MRP']
+
+# Filter to existing columns with sufficient data
+available_numeric = [col for col in numeric_cols if col in our_brand_df.columns 
+                     and our_brand_df[col].notna().sum() > 10]
+
+if len(available_numeric) >= 2:
+    correlation_matrix = our_brand_df[available_numeric].corr()
+    
+    print("\n  Correlation Matrix (24 Mantra Organic):")
+    print(correlation_matrix.round(3))
+    
+    # Check for high correlations (potential confounding)
+    print("\n  Correlation Analysis:")
+    print("  " + "-"*60)
+    
+    confounding_found = False
+    high_corr_pairs = []
+    
+    for i, col1 in enumerate(available_numeric):
+        for j, col2 in enumerate(available_numeric):
+            if i < j:  # Only check upper triangle
+                corr_value = correlation_matrix.loc[col1, col2]
+                
+                if abs(corr_value) > 0.7:
+                    print(f"    🚨 HIGH: {col1} ↔ {col2}: {corr_value:.3f}")
+                    confounding_found = True
+                    high_corr_pairs.append((col1, col2, corr_value))
+                elif abs(corr_value) > 0.5:
+                    print(f"    ⚠️  MODERATE: {col1} ↔ {col2}: {corr_value:.3f}")
+    
+    if not confounding_found:
+        print(f"    ✓ No high correlations (>0.7) detected. Variables are independent.")
+    else:
+        print(f"\n    ⚠️  WARNING: {len(high_corr_pairs)} high correlation(s) found!")
+        print(f"    This may indicate confounding - variables moving together.")
+else:
+    print("  ⚠️  Insufficient numeric columns for correlation analysis")
+    correlation_matrix = None
+
+# ====================================================================
+# 8. COMPETITOR ANALYSIS
+# ====================================================================
+
+print("\n[8/9] Analyzing competitor pricing and market share...")
+
+if 'Selling Price' in competitor_df.columns and competitor_df['Selling Price'].notna().sum() > 0:
+    # Competitor selling prices by brand
+    print("\n  Competitor Selling Price Summary:")
+    competitor_prices = competitor_df.groupby('BRAND')['Selling Price'].agg([
+        ('Count', 'count'),
+        ('Mean', 'mean'),
+        ('Min', 'min'),
+        ('Max', 'max'),
+        ('Std', 'std')
+    ]).round(2)
+    
+    competitor_prices = competitor_prices.sort_values('Mean')
+    print(competitor_prices)
+    
+    # Calculate average competitor price for each month (for modeling)
+    if 'MONTH' in competitor_df.columns:
+        monthly_competitor_avg = competitor_df.groupby('MONTH')['Selling Price'].agg([
+            ('COMPETITOR_AVG_SP', 'mean'),
+            ('COMPETITOR_MIN_SP', 'min'),
+            ('COMPETITOR_MAX_SP', 'max')
+        ]).reset_index()
+        
+        # Merge competitor data to our brand data
+        our_brand_df = our_brand_df.merge(monthly_competitor_avg, on='MONTH', how='left')
+        
+        print(f"\n  ✓ Created competitor price benchmarks:")
+        print(f"    - COMPETITOR_AVG_SP (average competitor price)")
+        print(f"    - COMPETITOR_MIN_SP (lowest competitor price)")
+        print(f"    - COMPETITOR_MAX_SP (highest competitor price)")
+    
+    # Overall statistics
+    print(f"\n  Overall Competitor Pricing:")
+    print(f"    Average: ₹{competitor_df['Selling Price'].mean():.2f}")
+    print(f"    Range: ₹{competitor_df['Selling Price'].min():.2f} - ₹{competitor_df['Selling Price'].max():.2f}")
+    
+    # Compare with our brand
+    if 'Selling Price' in our_brand_df.columns and our_brand_df['Selling Price'].notna().sum() > 0:
+        our_avg_price = our_brand_df['Selling Price'].mean()
+        comp_avg_price = competitor_df['Selling Price'].mean()
+        price_diff = our_avg_price - comp_avg_price
+        price_diff_pct = (price_diff / comp_avg_price) * 100
+        
+        print(f"\n  Price Positioning:")
+        print(f"    {BRAND_NAME} Avg Price: ₹{our_avg_price:.2f}")
+        print(f"    Competitor Avg Price: ₹{comp_avg_price:.2f}")
+        
+        if price_diff > 0:
+            print(f"    → We are ₹{price_diff:.2f} ({price_diff_pct:+.1f}%) ABOVE competitors (Premium)")
+        else:
+            print(f"    → We are ₹{abs(price_diff):.2f} ({price_diff_pct:.1f}%) BELOW competitors (Value)")
+else:
+    print("  ⚠️  Competitor 'Selling Price' data not available")
+
+# Category share analysis
+if 'MONTHLY_CAT_SHARE_MRP' in df.columns:
+    print("\n  Market Share Analysis (Category Share MRP):")
+    
+    if our_brand_df['MONTHLY_CAT_SHARE_MRP'].notna().sum() > 0:
+        our_share = our_brand_df['MONTHLY_CAT_SHARE_MRP'].mean()
+        print(f"    {BRAND_NAME}: {our_share:.2f}%")
+    
+    if competitor_df['MONTHLY_CAT_SHARE_MRP'].notna().sum() > 0:
+        top_competitors = competitor_df.groupby('BRAND')['MONTHLY_CAT_SHARE_MRP'].mean().sort_values(ascending=False).head(5)
+        print(f"\n    Top 5 Competitors by Market Share:")
+        for brand, share in top_competitors.items():
+            print(f"      {brand}: {share:.2f}%")
+
+# ====================================================================
+# 9. RED FLAGS AND WARNINGS
+# ====================================================================
+
+print("\n" + "="*80)
+print("DATA QUALITY ASSESSMENT SUMMARY")
+print("="*80)
+
+red_flags = []
+warnings_list = []
+green_lights = []
+
+# Check 1: Sufficient records
+if len(our_brand_df) >= 100:
+    green_lights.append(f"✓ Sufficient data: {len(our_brand_df)} records (>100)")
+elif len(our_brand_df) >= 50:
+    warnings_list.append(f"⚠️  Limited data: {len(our_brand_df)} records (50-100)")
+else:
+    red_flags.append(f"🚨 Insufficient data: {len(our_brand_df)} records (<50)")
+
+# Check 2: Sufficient variation in key variables
+for var, result in distribution_results.items():
+    if result['count'] > 0:
+        if not result['variation_sufficient']:
+            red_flags.append(f"🚨 {var}: Only {result['unique']} unique values (need 5-8+)")
+        else:
+            green_lights.append(f"✓ {var}: {result['unique']} unique values")
+
+# Check 3: Missing data
+for col, status in brand_metrics_status.items():
+    if col in our_brand_df.columns:
+        missing_pct = (our_brand_df[col].isnull().sum() / len(our_brand_df)) * 100
+        if missing_pct > 30:
+            red_flags.append(f"🚨 {col}: {missing_pct:.1f}% missing (>30%)")
+        elif missing_pct > 10:
+            warnings_list.append(f"⚠️  {col}: {missing_pct:.1f}% missing (10-30%)")
+
+# Check 4: Confounding
+if correlation_matrix is not None:
+    confounding_pairs = []
+    for i, col1 in enumerate(available_numeric):
+        for j, col2 in enumerate(available_numeric):
+            if i < j:
+                corr_value = correlation_matrix.loc[col1, col2]
+                if abs(corr_value) > 0.7:
+                    confounding_pairs.append(f"{col1} ↔ {col2} ({corr_value:.2f})")
+    
+    if confounding_pairs:
+        red_flags.append(f"🚨 Confounding detected: {', '.join(confounding_pairs)}")
+
+# Check 5: Competitor data
+if 'COMPETITOR_AVG_SP' in our_brand_df.columns:
+    green_lights.append("✓ Competitor pricing data available and merged")
+else:
+    warnings_list.append("⚠️  Competitor pricing data limited or missing")
+
+# Print summary
+print("\n🚨 RED FLAGS (Critical Issues):")
+if red_flags:
+    for flag in red_flags:
+        print(f"  {flag}")
+else:
+    print("  None! ✓")
+
+print("\n⚠️  WARNINGS (Minor Concerns):")
+if warnings_list:
+    for warning in warnings_list:
+        print(f"  {warning}")
+else:
+    print("  None! ✓")
+
+print("\n✓ GREEN LIGHTS (Positive Indicators):")
+if green_lights:
+    for light in green_lights[:10]:  # Show top 10
+        print(f"  {light}")
+    if len(green_lights) > 10:
+        print(f"  ... and {len(green_lights) - 10} more")
+else:
+    print("  Limited positive indicators")
+
+# ====================================================================
+# 10. FINAL DECISION
+# ====================================================================
+
+print("\n" + "="*80)
+print("FINAL DECISION")
+print("="*80)
+
+# Calculate overall score
+total_checks = len(red_flags) + len(warnings_list) + len(green_lights)
+score = (len(green_lights) - len(red_flags) * 2 - len(warnings_list) * 0.5) / max(total_checks, 1) * 100
+
+if score >= 60 and len(our_brand_df) >= 100 and len(red_flags) <= 2:
+    decision = "PROCEED"
+    print(f"\n✅ GREEN LIGHT - PROCEED TO STEP 1.2 (Model Building)")
+    print(f"   Quality Score: {score:.0f}/100")
+    print(f"   Data is sufficient for building the optimization model.")
+elif score >= 40 and len(our_brand_df) >= 50:
+    decision = "PROCEED_WITH_CAUTION"
+    print(f"\n⚠️  YELLOW LIGHT - PROCEED WITH CAUTION")
+    print(f"   Quality Score: {score:.0f}/100")
+    print(f"   You can proceed, but expect lower model accuracy.")
+    print(f"   Consider collecting more data or addressing red flags.")
+else:
+    decision = "DO_NOT_PROCEED"
+    print(f"\n🛑 RED LIGHT - DO NOT PROCEED")
+    print(f"   Quality Score: {score:.0f}/100")
+    print(f"   Data quality is insufficient for reliable modeling.")
+    print(f"   Address critical issues before proceeding.")
+
+# ====================================================================
+# 11. CREATE VISUALIZATION DASHBOARD
+# ====================================================================
+
+print("\n[9/9] Creating visualization dashboard...")
+
+# Create figure with subplots
+fig = plt.figure(figsize=(20, 14))
+fig.suptitle(f'Data Quality Dashboard - {BRAND_NAME}', fontsize=16, fontweight='bold')
+
+# Color scheme
+color_brand = '#2E86AB'
+color_comp = '#A23B72'
+
+# 1. Discount Distribution (if available)
+ax1 = plt.subplot(3, 4, 1)
+if 'WT_DISCOUNT_PCT' in our_brand_df.columns and our_brand_df['WT_DISCOUNT_PCT'].notna().sum() > 0:
+    data = our_brand_df['WT_DISCOUNT_PCT'].dropna()
+    ax1.hist(data, bins=30, edgecolor='black', alpha=0.7, color=color_brand)
+    ax1.axvline(data.mean(), color='red', linestyle='--', linewidth=2,
+                label=f'Mean: {data.mean():.1f}%')
+    ax1.set_xlabel('Discount %', fontsize=10)
+    ax1.set_ylabel('Frequency', fontsize=10)
+    ax1.set_title('Discount Distribution', fontsize=11, fontweight='bold')
+    ax1.legend(fontsize=8)
+    ax1.grid(alpha=0.3)
+else:
+    ax1.text(0.5, 0.5, 'No Discount Data', ha='center', va='center', fontsize=12)
+    ax1.axis('off')
+
+# 2. Availability Distribution
+ax2 = plt.subplot(3, 4, 2)
+if 'WT_AVAILABILITY_PCT' in our_brand_df.columns and our_brand_df['WT_AVAILABILITY_PCT'].notna().sum() > 0:
+    data = our_brand_df['WT_AVAILABILITY_PCT'].dropna()
+    ax2.hist(data, bins=30, edgecolor='black', alpha=0.7, color='green')
+    ax2.axvline(data.mean(), color='red', linestyle='--', linewidth=2,
+                label=f'Mean: {data.mean():.1f}%')
+    ax2.set_xlabel('Availability %', fontsize=10)
+    ax2.set_ylabel('Frequency', fontsize=10)
+    ax2.set_title('Availability Distribution', fontsize=11, fontweight='bold')
+    ax2.legend(fontsize=8)
+    ax2.grid(alpha=0.3)
+else:
+    ax2.text(0.5, 0.5, 'No Availability Data', ha='center', va='center', fontsize=12)
+    ax2.axis('off')
+
+# 3. Revenue Distribution
+ax3 = plt.subplot(3, 4, 3)
+if 'OFFTAKE_MRP' in our_brand_df.columns and our_brand_df['OFFTAKE_MRP'].notna().sum() > 0:
+    data = our_brand_df['OFFTAKE_MRP'].dropna()
+    ax3.hist(data, bins=30, edgecolor='black', alpha=0.7, color='orange')
+    ax3.axvline(data.mean(), color='red', linestyle='--', linewidth=2,
+                label=f'Mean: ₹{data.mean():,.0f}')
+    ax3.set_xlabel('Revenue (₹)', fontsize=10)
+    ax3.set_ylabel('Frequency', fontsize=10)
+    ax3.set_title('Revenue Distribution (Offtake MRP)', fontsize=11, fontweight='bold')
+    ax3.legend(fontsize=8)
+    ax3.grid(alpha=0.3)
+else:
+    ax3.text(0.5, 0.5, 'No Revenue Data', ha='center', va='center', fontsize=12)
+    ax3.axis('off')
+
+# 4. Quantity Distribution
+ax4 = plt.subplot(3, 4, 4)
+if 'OFFTAKE_QTY' in our_brand_df.columns and our_brand_df['OFFTAKE_QTY'].notna().sum() > 0:
+    data = our_brand_df['OFFTAKE_QTY'].dropna()
+    ax4.hist(data, bins=30, edgecolor='black', alpha=0.7, color='purple')
+    ax4.axvline(data.mean(), color='red', linestyle='--', linewidth=2,
+                label=f'Mean: {data.mean():.0f}')
+    ax4.set_xlabel('Quantity', fontsize=10)
+    ax4.set_ylabel('Frequency', fontsize=10)
+    ax4.set_title('Quantity Distribution', fontsize=11, fontweight='bold')
+    ax4.legend(fontsize=8)
+    ax4.grid(alpha=0.3)
+else:
+    ax4.text(0.5, 0.5, 'No Quantity Data', ha='center', va='center', fontsize=12)
+    ax4.axis('off')
+
+# 5. Revenue vs Discount Scatter
+ax5 = plt.subplot(3, 4, 5)
+if ('WT_DISCOUNT_PCT' in our_brand_df.columns and 'OFFTAKE_MRP' in our_brand_df.columns and
+    our_brand_df['WT_DISCOUNT_PCT'].notna().sum() > 0 and our_brand_df['OFFTAKE_MRP'].notna().sum() > 0):
+    
+    x_data = our_brand_df['WT_DISCOUNT_PCT'].dropna()
+    y_data = our_brand_df['OFFTAKE_MRP'].dropna()
+    
+    # Align indices
+    common_idx = our_brand_df.dropna(subset=['WT_DISCOUNT_PCT', 'OFFTAKE_MRP']).index
+    x_data = our_brand_df.loc[common_idx, 'WT_DISCOUNT_PCT']
+    y_data = our_brand_df.loc[common_idx, 'OFFTAKE_MRP']
+    
+    ax5.scatter(x_data, y_data, alpha=0.5, color=color_brand)
+    
+    # Add trend line if sufficient data
+    if len(x_data) > 5:
+        z = np.polyfit(x_data, y_data, 2)
+        p = np.poly1d(z)
+        x_line = np.linspace(x_data.min(), x_data.max(), 100)
+        ax5.plot(x_line, p(x_line), "r--", alpha=0.8, linewidth=2, label='Trend')
+    
+    ax5.set_xlabel('Discount %', fontsize=10)
+    ax5.set_ylabel('Revenue (₹)', fontsize=10)
+    ax5.set_title('Revenue vs Discount', fontsize=11, fontweight='bold')
+    ax5.legend(fontsize=8)
+    ax5.grid(alpha=0.3)
+else:
+    ax5.text(0.5, 0.5, 'Insufficient Data\nfor Scatter Plot', ha='center', va='center', fontsize=12)
+    ax5.axis('off')
+
+# 6. Revenue vs Availability Scatter
+ax6 = plt.subplot(3, 4, 6)
+if ('WT_AVAILABILITY_PCT' in our_brand_df.columns and 'OFFTAKE_MRP' in our_brand_df.columns and
+    our_brand_df['WT_AVAILABILITY_PCT'].notna().sum() > 0 and our_brand_df['OFFTAKE_MRP'].notna().sum() > 0):
+    
+    common_idx = our_brand_df.dropna(subset=['WT_AVAILABILITY_PCT', 'OFFTAKE_MRP']).index
+    x_data = our_brand_df.loc[common_idx, 'WT_AVAILABILITY_PCT']
+    y_data = our_brand_df.loc[common_idx, 'OFFTAKE_MRP']
+    
+    ax6.scatter(x_data, y_data, alpha=0.5, color='green')
+    ax6.set_xlabel('Availability %', fontsize=10)
+    ax6.set_ylabel('Revenue (₹)', fontsize=10)
+    ax6.set_title('Revenue vs Availability', fontsize=11, fontweight='bold')
+    ax6.grid(alpha=0.3)
+else:
+    ax6.text(0.5, 0.5, 'Insufficient Data\nfor Scatter Plot', ha='center', va='center', fontsize=12)
+    ax6.axis('off')
+
+# 7. Ad SOV Distribution
+ax7 = plt.subplot(3, 4, 7)
+if 'MONTHLY_AD_SOV' in our_brand_df.columns and our_brand_df['MONTHLY_AD_SOV'].notna().sum() > 0:
+    data = our_brand_df['MONTHLY_AD_SOV'].dropna()
+    ax7.hist(data, bins=20, edgecolor='black', alpha=0.7, color='purple')
+    ax7.axvline(data.mean(), color='red', linestyle='--', linewidth=2,
+                label=f'Mean: {data.mean():.2f}%')
+    ax7.set_xlabel('Ad SOV %', fontsize=10)
+    ax7.set_ylabel('Frequency', fontsize=10)
+    ax7.set_title('Ad SOV Distribution', fontsize=11, fontweight='bold')
+    ax7.legend(fontsize=8)
+    ax7.grid(alpha=0.3)
+else:
+    ax7.text(0.5, 0.5, 'No Ad SOV Data', ha='center', va='center', fontsize=12)
+    ax7.axis('off')
+
+# 8. Correlation Heatmap
+ax8 = plt.subplot(3, 4, 8)
+if correlation_matrix is not None and len(available_numeric) > 2:
+    # Select subset for readability
+    key_vars = ['WT_DISCOUNT_PCT', 'WT_AVAILABILITY_PCT', 'MONTHLY_AD_SOV', 'OFFTAKE_MRP']
+    corr_subset = correlation_matrix.loc[
+        [v for v in key_vars if v in correlation_matrix.index],
+        [v for v in key_vars if v in correlation_matrix.columns]
+    ]
+    
+    sns.heatmap(corr_subset, annot=True, fmt='.2f', cmap='coolwarm', 
+                center=0, square=True, ax=ax8, cbar_kws={'shrink': 0.8},
+                vmin=-1, vmax=1)
+    ax8.set_title('Correlation Matrix\n(Key Variables)', fontsize=11, fontweight='bold')
+    ax8.tick_params(axis='both', which='major', labelsize=8)
+else:
+    ax8.text(0.5, 0.5, 'Insufficient Data\nfor Correlation', ha='center', va='center', fontsize=12)
+    ax8.axis('off')
+
+# 9. Monthly Revenue Trend
+ax9 = plt.subplot(3, 4, 9)
+if 'MONTH' in our_brand_df.columns and 'OFFTAKE_MRP' in our_brand_df.columns:
+    monthly_revenue = our_brand_df.groupby('MONTH')['OFFTAKE_MRP'].sum().reset_index()
+    monthly_revenue['MONTH_STR'] = monthly_revenue['MONTH'].astype(str)
+    
+    ax9.plot(range(len(monthly_revenue)), monthly_revenue['OFFTAKE_MRP'], 
+             marker='o', linewidth=2, color=color_brand)
+    ax9.set_xlabel('Month', fontsize=10)
+    ax9.set_ylabel('Total Revenue (₹)', fontsize=10)
+    ax9.set_title('Monthly Revenue Trend', fontsize=11, fontweight='bold')
+    ax9.grid(True, alpha=0.3)
+    
+    # Set x-tick labels (show every nth label to avoid crowding)
+    n = max(1, len(monthly_revenue) // 6)
+    ax9.set_xticks(range(0, len(monthly_revenue), n))
+    ax9.set_xticklabels(monthly_revenue['MONTH_STR'].iloc[::n], rotation=45, ha='right', fontsize=8)
+else:
+    ax9.text(0.5, 0.5, 'No Time Series Data', ha='center', va='center', fontsize=12)
+    ax9.axis('off')
+
+# 10. Price Comparison (Our Brand vs Competitors)
+ax10 = plt.subplot(3, 4, 10)
+if 'Selling Price' in our_brand_df.columns and 'Selling Price' in competitor_df.columns:
+    our_prices = our_brand_df['Selling Price'].dropna()
+    comp_prices = competitor_df['Selling Price'].dropna()
+    
+    if len(our_prices) > 0 and len(comp_prices) > 0:
+        box_data = [our_prices, comp_prices]
+        bp = ax10.boxplot(box_data, labels=['24 Mantra', 'Competitors'],
+                          patch_artist=True, showmeans=True)
+        
+        bp['boxes'][0].set_facecolor(color_brand)
+        bp['boxes'][1].set_facecolor(color_comp)
+        
+        ax10.set_ylabel('Selling Price (₹)', fontsize=10)
+        ax10.set_title('Price Comparison', fontsize=11, fontweight='bold')
+        ax10.grid(True, alpha=0.3, axis='y')
+    else:
+        ax10.text(0.5, 0.5, 'Insufficient Price Data', ha='center', va='center', fontsize=12)
+        ax10.axis('off')
+else:
+    ax10.text(0.5, 0.5, 'No Price Data', ha='center', va='center', fontsize=12)
+    ax10.axis('off')
+
+# 11. Data Completeness Bar Chart
+ax11 = plt.subplot(3, 4, 11)
+completeness_data = {}
+for col in ['OFFTAKE_MRP', 'OFFTAKE_QTY', 'WT_DISCOUNT_PCT', 'WT_AVAILABILITY_PCT', 'MONTHLY_AD_SOV']:
+    if col in our_brand_df.columns:
+        completeness_data[col] = (our_brand_df[col].notna().sum() / len(our_brand_df)) * 100
+
+if completeness_data:
+    # Shorten labels
+    labels = [col.replace('WT_', '').replace('MONTHLY_', '').replace('_PCT', '%').replace('_', '\n') 
+              for col in completeness_data.keys()]
+    values = list(completeness_data.values())
+    
+    colors_bar = ['green' if v >= 90 else 'orange' if v >= 70 else 'red' for v in values]
+    
+    bars = ax11.bar(range(len(values)), values, color=colors_bar, alpha=0.7, edgecolor='black')
+    ax11.set_xticks(range(len(labels)))
+    ax11.set_xticklabels(labels, fontsize=8, rotation=0)
+    ax11.set_ylabel('Completeness %', fontsize=10)
+    ax11.set_title('Data Completeness', fontsize=11, fontweight='bold')
+    ax11.set_ylim(0, 100)
+    ax11.axhline(90, color='green', linestyle='--', alpha=0.5, label='Target: 90%')
+    ax11.legend(fontsize=8)
+    ax11.grid(True, alpha=0.3, axis='y')
+    
+    # Add percentage labels on bars
+    for i, (bar, val) in enumerate(zip(bars, values)):
+        ax11.text(bar.get_x() + bar.get_width()/2, val + 2, f'{val:.0f}%',
+                 ha='center', va='bottom', fontsize=8, fontweight='bold')
+else:
+    ax11.text(0.5, 0.5, 'No Completeness Data', ha='center', va='center', fontsize=12)
+    ax11.axis('off')
+
+# 12. Quality Score Gauge
+ax12 = plt.subplot(3, 4, 12)
+ax12.text(0.5, 0.7, 'Data Quality\nScore', ha='center', va='center', 
+         fontsize=14, fontweight='bold')
+
+score_color = 'green' if score >= 60 else 'orange' if score >= 40 else 'red'
+ax12.text(0.5, 0.4, f'{score:.0f}/100', ha='center', va='center', 
+         fontsize=36, fontweight='bold', color=score_color)
+
+decision_text = decision.replace('_', ' ')
+ax12.text(0.5, 0.15, decision_text, ha='center', va='center', 
+         fontsize=12, fontweight='bold', color=score_color)
+ax12.axis('off')
+
+plt.tight_layout()
+
+# Save figure
+try:
+    plt.savefig(OUTPUT_CHART_PATH, dpi=150, bbox_inches='tight')
+    print(f"\n✓ Dashboard saved to: {OUTPUT_CHART_PATH}")
+except Exception as e:
+    print(f"\n⚠️  Could not save dashboard: {e}")
+
+plt.show()
+
+# ====================================================================
+# 12. SAVE COMPREHENSIVE REPORT
+# ====================================================================
+
+print("\n[Finalizing] Saving comprehensive report...")
+
+report_lines = []
+
+report_lines.append("="*80)
+report_lines.append("DATA QUALITY ASSESSMENT REPORT")
+report_lines.append(f"Brand: {BRAND_NAME}")
+report_lines.append(f"Generated: {pd.Timestamp.now()}")
+report_lines.append(f"File: {FILE_PATH}")
+report_lines.append("="*80)
+
+# Dataset Summary
+report_lines.append("\n1. DATASET SUMMARY")
+report_lines.append("-" * 80)
+report_lines.append(f"Total Records: {len(df):,}")
+if 'DATE' in df.columns:
+    report_lines.append(f"Date Range: {df['DATE'].min()} to {df['DATE'].max()}")
+    report_lines.append(f"Number of Months: {df['MONTH'].nunique()}")
+report_lines.append(f"\n{BRAND_NAME} Records: {len(our_brand_df):,} ({len(our_brand_df)/len(df)*100:.1f}%)")
+report_lines.append(f"Competitor Records: {len(competitor_df):,} ({len(competitor_df)/len(df)*100:.1f}%)")
+report_lines.append(f"Unique Competitor Brands: {len(competitor_brands)}")
+
+# Data Completeness
+report_lines.append("\n2. DATA COMPLETENESS")
+report_lines.append("-" * 80)
+report_lines.append(f"{BRAND_NAME}: {brand_completeness:.2f}%")
+report_lines.append(f"Competitor Data: {competitor_completeness:.2f}%")
+
+# Variable Distribution
+report_lines.append("\n3. VARIABLE DISTRIBUTION (24 Mantra Organic)")
+report_lines.append("-" * 80)
+for var, result in distribution_results.items():
+    if result['count'] > 0:
+        report_lines.append(f"\n{var}:")
+        report_lines.append(f"  Status: {result['status']}")
+        report_lines.append(f"  Count: {result['count']:,} | Unique: {result['unique']}")
+        report_lines.append(f"  Range: {result['min']:.2f} - {result['max']:.2f}")
+        report_lines.append(f"  Mean ± SD: {result['mean']:.2f} ± {result['std']:.2f}")
+        report_lines.append(f"  Coefficient of Variation: {result['cv']:.1f}%")
+
+# Red Flags
+report_lines.append("\n4. ISSUES AND WARNINGS")
+report_lines.append("-" * 80)
+
+report_lines.append("\nRED FLAGS (Critical Issues):")
+if red_flags:
+    for flag in red_flags:
+        report_lines.append(f"  {flag}")
+else:
+    report_lines.append("  None!")
+
+report_lines.append("\nWARNINGS (Minor Concerns):")
+if warnings_list:
+    for warning in warnings_list:
+        report_lines.append(f"  {warning}")
+else:
+    report_lines.append("  None!")
+
+# Final Decision
+report_lines.append("\n5. FINAL DECISION")
+report_lines.append("-" * 80)
+report_lines.append(f"Quality Score: {score:.0f}/100")
+report_lines.append(f"Decision: {decision.replace('_', ' ')}")
+
+if decision == "PROCEED":
+    report_lines.append("\n✅ Data quality is EXCELLENT - Proceed to Step 1.2 (Model Building)")
+elif decision == "PROCEED_WITH_CAUTION":
+    report_lines.append("\n⚠️  Data quality is ADEQUATE - Proceed with caution")
+    report_lines.append("   Monitor model validation closely")
+else:
+    report_lines.append("\n🛑 Data quality is INSUFFICIENT - Address issues before proceeding")
+
+report_lines.append("\n" + "="*80)
+
+# Save report
+try:
+    with open(OUTPUT_REPORT_PATH, 'w', encoding='utf-8') as f:
+        f.write("\n".join(report_lines))
+    print(f"✓ Report saved to: {OUTPUT_REPORT_PATH}")
+except Exception as e:
+    print(f"⚠️  Could not save report: {e}")
+
+# Print final report to console
+print("\n" + "\n".join(report_lines))
+
+# ====================================================================
+# 13. SAVE PROCESSED DATA FOR NEXT STEP
+# ====================================================================
+
+print("\n[Final Step] Saving processed data for model building...")
+
+# Save cleaned brand data with competitor benchmarks
+output_data_path = FILE_PATH.replace('.xlsx', '_PROCESSED_FOR_MODELING.xlsx')
+
+try:
+    our_brand_df.to_excel(output_data_path, index=False)
+    print(f"✓ Processed data saved to: {output_data_path}")
+    print(f"  This file includes competitor price benchmarks merged to your brand data.")
+except Exception as e:
+    print(f"⚠️  Could not save processed data: {e}")
+
+print("\n" + "="*80)
+print("STEP 1.1 COMPLETE")
+print("="*80)
+print(f"\nNext Steps:")
+if decision == "PROCEED":
+    print("  → Proceed to Step 1.2: Build the Enhanced Multi-Factor Model")
+    print(f"  → Use the processed data file: {output_data_path}")
+elif decision == "PROCEED_WITH_CAUTION":
+    print("  → You may proceed to Step 1.2, but be aware of data limitations")
+    print("  → Consider collecting more data for better results")
+else:
+    print("  → Address the red flags identified in this report")
+    print("  → Collect more data before building the model")
+
+print("\n" + "="*80)
