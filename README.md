@@ -3,6 +3,52 @@ Building Quick commerce discount model
 
 
 
+What This Code Does:
+Core Functionality:
+
+Loads processed data from Step 1.1 (or original if needed)
+Prepares modeling dataset with complete cases only
+Builds baseline linear model for comparison
+Constructs enhanced polynomial model with:
+
+Discount (linear + quadratic + cubic)
+Selling Price (linear + quadratic)
+Availability (linear + quadratic)
+Ad SOV (linear + quadratic)
+All SOV variables
+Competitor price
+4 key interaction terms
+
+
+Interprets coefficients with business context
+Performs sanity checks on coefficient signs
+Runs diagnostic tests (normality, autocorrelation, multicollinearity, heteroscedasticity)
+Creates 9 diagnostic visualizations
+Saves comprehensive report with all results
+Exports model object for use in Step 1.3
+
+Key Outputs:
+
+Model Performance Metrics (R², Adj R², AIC, BIC)
+Coefficient Interpretation with business meaning
+Sanity Check Results (pass/warning/fail)
+Statistical Diagnostics (VIF, Durbin-Watson, etc.)
+Diagnostic Charts (9 plots showing model fit quality)
+Comprehensive Text Report
+Pickled Model Object for optimization
+
+Business Insights You'll Get:
+
+Effect of each 1% discount on revenue
+Whether diminishing returns exist
+How availability impacts discount effectiveness
+Whether ads amplify discounts
+Competitive price sensitivity
+Interaction effects (discount works better with high availability, etc.)
+
+Run this after Step 1.1, and you'll have a complete model ready for optimization in Step 1.3!
+
+
 
 
 # STEP 1.3 OPTIMIZATION - COMPLETE EXPLANATION
