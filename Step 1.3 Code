@@ -1,0 +1,1046 @@
+# ====================================================================
+# STEP 1.3: MULTI-DIMENSIONAL OPTIMIZATION
+# Find Optimal Discount, Selling Price, and Ad SOV Given Constraints
+# ====================================================================
+
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+from scipy.optimize import minimize, differential_evolution
+import pickle
+import warnings
+warnings.filterwarnings('ignore')
+
+# Set display options
+pd.set_option('display.max_columns', None)
+pd.set_option('display.width', None)
+pd.set_option('display.max_colwidth', None)
+
+# Set plotting style
+sns.set_style("whitegrid")
+plt.rcParams['figure.figsize'] = (16, 10)
+
+# ====================================================================
+# CONFIGURATION
+# ====================================================================
+
+# File paths - UPDATE THESE TO MATCH YOUR STEP 1.2 OUTPUT
+MODEL_PATH = r"D:\1. Project\Advance Discount Planning\Model_Results.pkl"
+DATA_PATH = r"D:\1. Project\Advance Discount Planning\Jaggery Powder New List - BlinkiT X Bangalore_PROCESSED_FOR_MODELING.xlsx"
+
+# Output paths
+OUTPUT_OPTIMIZATION_PATH = r"D:\1. Project\Advance Discount Planning\Optimization_Results.txt"
+OUTPUT_SCENARIO_PATH = r"D:\1. Project\Advance Discount Planning\Scenario_Matrix.xlsx"
+OUTPUT_CHARTS_PATH = r"D:\1. Project\Advance Discount Planning\Optimization_Charts.png"
+
+# Optimization constraints (adjust based on your business)
+CONSTRAINTS = {
+    'discount_min': 0,      # Minimum discount %
+    'discount_max': 50,     # Maximum discount %
+    'price_min': 400,       # Minimum selling price (₹)
+    'price_max': 1500,      # Maximum selling price (₹)
+    'ad_sov_min': 0,        # Minimum Ad SOV %
+    'ad_sov_max': 30,       # Maximum Ad SOV %
+}
+
+# Revenue threshold for "useless discount" (₹ per discount point)
+MARGINAL_REVENUE_THRESHOLD = 20000
+
+print("="*80)
+print("STEP 1.3: MULTI-DIMENSIONAL OPTIMIZATION")
+print("Find Optimal Discount, Price, and Ad Spend Strategy")
+print("="*80)
+
+# ====================================================================
+# 1. LOAD SAVED MODEL FROM STEP 1.2
+# ====================================================================
+
+print("\n[1/10] Loading saved model from Step 1.2...")
+
+try:
+    with open(MODEL_PATH, 'rb') as f:
+        model = pickle.load(f)
+    
+    print(f"✓ Model loaded successfully")
+    print(f"  - Model R²: {model.rsquared:.4f}")
+    print(f"  - Number of observations: {model.nobs:.0f}")
+    print(f"  - Number of parameters: {len(model.params)}")
+    
+    model_loaded = True
+    
+except FileNotFoundError:
+    print(f"🚨 ERROR: Model file not found at {MODEL_PATH}")
+    print(f"   Please run Step 1.2 first to generate the model.")
+    model_loaded = False
+    exit()
+except Exception as e:
+    print(f"🚨 ERROR loading model: {e}")
+    model_loaded = False
+    exit()
+
+# ====================================================================
+# 2. LOAD DATA TO GET VARIABLE RANGES
+# ====================================================================
+
+print("\n[2/10] Loading data to understand variable ranges...")
+
+try:
+    df = pd.read_excel(DATA_PATH)
+    print(f"✓ Data loaded successfully: {len(df):,} records")
+    
+    # Get actual ranges from data
+    data_ranges = {}
+    
+    variables_to_check = [
+        'WT_DISCOUNT_PCT',
+        'Selling Price', 
+        'WT_AVAILABILITY_PCT',
+        'MONTHLY_AD_SOV',
+        'MONTHLY_OVERALL_SOV',
+        'MONTHLY_ORGANIC_SOV',
+        'COMPETITOR_AVG_SP',
+        'MONTHLY_CAT_SHARE_MRP'
+    ]
+    
+    print("\n  Variable Ranges in Data:")
+    for var in variables_to_check:
+        if var in df.columns:
+            data_ranges[var] = {
+                'min': df[var].min(),
+                'max': df[var].max(),
+                'mean': df[var].mean(),
+                'median': df[var].median(),
+                'std': df[var].std()
+            }
+            print(f"    {var}:")
+            print(f"      Range: {data_ranges[var]['min']:.2f} - {data_ranges[var]['max']:.2f}")
+            print(f"      Mean: {data_ranges[var]['mean']:.2f}, Median: {data_ranges[var]['median']:.2f}")
+    
+    data_loaded = True
+    
+except Exception as e:
+    print(f"⚠️  Could not load data: {e}")
+    print(f"   Will use default values for optimization")
+    data_loaded = False
+    data_ranges = {}
+
+# ====================================================================
+# 3. CREATE PREDICTION FUNCTION
+# ====================================================================
+
+print("\n[3/10] Creating prediction function...")
+
+def predict_revenue(discount, price, availability, ad_sov, 
+                    competitor_price=None, overall_sov=None, organic_sov=None, 
+                    cat_share=None):
+    """
+    Predict revenue using the trained model
+    
+    Parameters:
+    -----------
+    discount : float
+        Discount percentage (0-50)
+    price : float
+        Selling price in ₹
+    availability : float
+        Availability percentage (0-100)
+    ad_sov : float
+        Advertising Share of Voice percentage (0-30)
+    competitor_price : float, optional
+        Competitor average selling price
+    overall_sov : float, optional
+        Overall Share of Voice
+    organic_sov : float, optional
+        Organic Share of Voice
+    cat_share : float, optional
+        Category share by MRP
+    
+    Returns:
+    --------
+    float : Predicted revenue in ₹
+    """
+    
+    # Use median values for optional parameters if not provided
+    if competitor_price is None and 'COMPETITOR_AVG_SP' in data_ranges:
+        competitor_price = data_ranges['COMPETITOR_AVG_SP']['median']
+    elif competitor_price is None:
+        competitor_price = 750  # Default
+    
+    if overall_sov is None and 'MONTHLY_OVERALL_SOV' in data_ranges:
+        overall_sov = data_ranges['MONTHLY_OVERALL_SOV']['median']
+    elif overall_sov is None:
+        overall_sov = 15  # Default
+    
+    if organic_sov is None and 'MONTHLY_ORGANIC_SOV' in data_ranges:
+        organic_sov = data_ranges['MONTHLY_ORGANIC_SOV']['median']
+    elif organic_sov is None:
+        organic_sov = 5  # Default
+    
+    if cat_share is None and 'MONTHLY_CAT_SHARE_MRP' in data_ranges:
+        cat_share = data_ranges['MONTHLY_CAT_SHARE_MRP']['median']
+    elif cat_share is None:
+        cat_share = 20  # Default
+    
+    # Create input dataframe
+    input_data = pd.DataFrame({
+        'WT_DISCOUNT_PCT': [discount],
+        'Selling Price': [price],
+        'WT_AVAILABILITY_PCT': [availability],
+        'MONTHLY_AD_SOV': [ad_sov],
+        'MONTHLY_OVERALL_SOV': [overall_sov],
+        'MONTHLY_ORGANIC_SOV': [organic_sov],
+        'COMPETITOR_AVG_SP': [competitor_price],
+        'MONTHLY_CAT_SHARE_MRP': [cat_share]
+    })
+    
+    try:
+        # Predict using the model
+        prediction = model.predict(input_data)[0]
+        return prediction
+    except Exception as e:
+        print(f"    ⚠️  Prediction error: {e}")
+        return 0
+
+# Test the prediction function
+test_revenue = predict_revenue(
+    discount=20, 
+    price=800, 
+    availability=85, 
+    ad_sov=10
+)
+
+print(f"\n  ✓ Prediction function created successfully")
+print(f"  Test prediction (20% discount, ₹800, 85% avail, 10% ad SOV): ₹{test_revenue:,.0f}")
+
+# ====================================================================
+# 4. OPTIMIZATION FUNCTION FOR SINGLE SCENARIO
+# ====================================================================
+
+print("\n[4/10] Setting up optimization framework...")
+
+def optimize_strategy(availability, competitor_price, 
+                      fixed_price=None, fixed_discount=None, fixed_ad_sov=None,
+                      method='differential_evolution'):
+    """
+    Find optimal discount, price, and ad SOV for given constraints
+    
+    Parameters:
+    -----------
+    availability : float
+        Current availability % (fixed constraint)
+    competitor_price : float
+        Current competitor price (market condition)
+    fixed_price : float, optional
+        If provided, only optimize discount and ad_sov
+    fixed_discount : float, optional
+        If provided, only optimize price and ad_sov
+    fixed_ad_sov : float, optional
+        If provided, only optimize discount and price
+    method : str
+        'differential_evolution' or 'SLSQP'
+    
+    Returns:
+    --------
+    dict : Optimal strategy with revenue prediction
+    """
+    
+    # Define what we're optimizing
+    optimize_vars = []
+    if fixed_discount is None:
+        optimize_vars.append('discount')
+    if fixed_price is None:
+        optimize_vars.append('price')
+    if fixed_ad_sov is None:
+        optimize_vars.append('ad_sov')
+    
+    if len(optimize_vars) == 0:
+        print("    ⚠️  All parameters are fixed - nothing to optimize")
+        return None
+    
+    # Objective function (negative because we minimize)
+    def objective(x):
+        if fixed_discount is None and fixed_price is None and fixed_ad_sov is None:
+            # Optimize all three
+            discount, price, ad_sov = x
+        elif fixed_discount is not None:
+            # Discount is fixed
+            discount = fixed_discount
+            if fixed_price is None and fixed_ad_sov is None:
+                price, ad_sov = x
+            elif fixed_price is not None:
+                price = fixed_price
+                ad_sov = x[0]
+            else:
+                ad_sov = fixed_ad_sov
+                price = x[0]
+        elif fixed_price is not None:
+            # Price is fixed
+            price = fixed_price
+            if fixed_ad_sov is None:
+                discount, ad_sov = x
+            else:
+                ad_sov = fixed_ad_sov
+                discount = x[0]
+        else:
+            # Ad SOV is fixed
+            ad_sov = fixed_ad_sov
+            discount, price = x
+        
+        revenue = predict_revenue(discount, price, availability, ad_sov, 
+                                 competitor_price=competitor_price)
+        return -revenue  # Negative for minimization
+    
+    # Set bounds
+    bounds = []
+    if 'discount' in optimize_vars:
+        bounds.append((CONSTRAINTS['discount_min'], CONSTRAINTS['discount_max']))
+    if 'price' in optimize_vars:
+        bounds.append((CONSTRAINTS['price_min'], CONSTRAINTS['price_max']))
+    if 'ad_sov' in optimize_vars:
+        bounds.append((CONSTRAINTS['ad_sov_min'], CONSTRAINTS['ad_sov_max']))
+    
+    # Optimize
+    if method == 'differential_evolution':
+        result = differential_evolution(objective, bounds, seed=42, 
+                                       maxiter=1000, popsize=15, tol=0.01)
+    else:
+        # Use SLSQP with initial guess
+        x0 = [(b[0] + b[1]) / 2 for b in bounds]  # Midpoint of each bound
+        result = minimize(objective, x0, method='SLSQP', bounds=bounds)
+    
+    # Extract results
+    optimal_values = {}
+    idx = 0
+    
+    if 'discount' in optimize_vars:
+        optimal_values['discount'] = result.x[idx]
+        idx += 1
+    else:
+        optimal_values['discount'] = fixed_discount
+    
+    if 'price' in optimize_vars:
+        optimal_values['price'] = result.x[idx]
+        idx += 1
+    else:
+        optimal_values['price'] = fixed_price
+    
+    if 'ad_sov' in optimize_vars:
+        optimal_values['ad_sov'] = result.x[idx]
+    else:
+        optimal_values['ad_sov'] = fixed_ad_sov
+    
+    optimal_values['revenue'] = -result.fun
+    optimal_values['availability'] = availability
+    optimal_values['competitor_price'] = competitor_price
+    
+    return optimal_values
+
+# Test optimization
+print("\n  Testing optimization function...")
+test_result = optimize_strategy(
+    availability=85,
+    competitor_price=750
+)
+
+if test_result:
+    print(f"  ✓ Optimization successful!")
+    print(f"    Optimal Discount: {test_result['discount']:.1f}%")
+    print(f"    Optimal Price: ₹{test_result['price']:.0f}")
+    print(f"    Optimal Ad SOV: {test_result['ad_sov']:.1f}%")
+    print(f"    Expected Revenue: ₹{test_result['revenue']:,.0f}")
+
+# ====================================================================
+# 5. CREATE SCENARIO MATRIX
+# ====================================================================
+
+print("\n[5/10] Creating comprehensive scenario matrix...")
+
+# Define scenarios to test
+scenarios = []
+
+# Scenario grid
+availability_levels = [60, 70, 80, 85, 90, 95]
+competitor_price_levels = [600, 650, 700, 750, 800, 850]
+
+print(f"\n  Generating {len(availability_levels)} × {len(competitor_price_levels)} = {len(availability_levels) * len(competitor_price_levels)} scenarios...")
+
+scenario_results = []
+
+for avail in availability_levels:
+    for comp_price in competitor_price_levels:
+        print(f"    Optimizing: Availability={avail}%, Competitor Price=₹{comp_price}...", end='\r')
+        
+        result = optimize_strategy(
+            availability=avail,
+            competitor_price=comp_price,
+            method='differential_evolution'
+        )
+        
+        if result:
+            scenario_results.append(result)
+
+print(f"\n  ✓ {len(scenario_results)} scenarios optimized successfully")
+
+# Convert to DataFrame
+scenario_df = pd.DataFrame(scenario_results)
+
+# Add derived metrics
+scenario_df['gross_margin_pct'] = (1 - scenario_df['discount']/100) * 100
+scenario_df['price_vs_competitor'] = ((scenario_df['price'] / scenario_df['competitor_price']) - 1) * 100
+
+print("\n  Scenario Matrix Preview:")
+print(scenario_df.head(10).to_string())
+
+# ====================================================================
+# 6. FIND OPTIMAL STRATEGY FOR KEY SCENARIOS
+# ====================================================================
+
+print("\n[6/10] Identifying optimal strategies for key business scenarios...")
+
+key_scenarios = {
+    'High Availability + Normal Competition': {
+        'availability': 90,
+        'competitor_price': 750
+    },
+    'High Availability + Intense Competition': {
+        'availability': 90,
+        'competitor_price': 650
+    },
+    'Low Availability + Normal Competition': {
+        'availability': 65,
+        'competitor_price': 750
+    },
+    'Low Availability + Intense Competition': {
+        'availability': 65,
+        'competitor_price': 650
+    },
+    'Medium Availability + High Competitor Price': {
+        'availability': 80,
+        'competitor_price': 850
+    },
+    'Full Stock + Price War': {
+        'availability': 95,
+        'competitor_price': 600
+    }
+}
+
+print("\n  Optimal Strategies by Scenario:")
+print("  " + "="*100)
+
+key_results = {}
+
+for scenario_name, params in key_scenarios.items():
+    result = optimize_strategy(
+        availability=params['availability'],
+        competitor_price=params['competitor_price']
+    )
+    
+    key_results[scenario_name] = result
+    
+    print(f"\n  {scenario_name}:")
+    print(f"    Given:")
+    print(f"      - Availability: {params['availability']}%")
+    print(f"      - Competitor Price: ₹{params['competitor_price']}")
+    print(f"    Recommended Strategy:")
+    print(f"      → Optimal Discount: {result['discount']:.1f}%")
+    print(f"      → Optimal Selling Price: ₹{result['price']:.0f}")
+    print(f"      → Optimal Ad SOV: {result['ad_sov']:.1f}%")
+    print(f"      → Expected Revenue: ₹{result['revenue']/100000:.2f}L")
+    print(f"      → Gross Margin: {(1-result['discount']/100)*100:.1f}%")
+
+# ====================================================================
+# 7. FIND SWEET SPOT SELLING PRICE
+# ====================================================================
+
+print("\n[7/10] Finding sweet spot selling price...")
+
+def find_price_sweet_spot(availability, ad_sov, competitor_price):
+    """
+    For each price point, find optimal discount and compare revenues
+    """
+    
+    price_range = np.arange(CONSTRAINTS['price_min'], 
+                           CONSTRAINTS['price_max'], 
+                           10)
+    
+    results = []
+    
+    for price in price_range:
+        # For this fixed price, optimize discount and ad_sov
+        result = optimize_strategy(
+            availability=availability,
+            competitor_price=competitor_price,
+            fixed_price=price,
+            method='differential_evolution'
+        )
+        
+        if result:
+            results.append({
+                'price': price,
+                'optimal_discount': result['discount'],
+                'optimal_ad_sov': result['ad_sov'],
+                'revenue': result['revenue']
+            })
+    
+    # Find maximum revenue
+    results_df = pd.DataFrame(results)
+    best_idx = results_df['revenue'].idxmax()
+    best_result = results_df.loc[best_idx]
+    
+    return results_df, best_result
+
+# Test for normal scenario
+print("\n  Analyzing price sweet spot for:")
+print(f"    - Availability: 85%")
+print(f"    - Ad SOV: 12%")
+print(f"    - Competitor Price: ₹750")
+
+price_analysis, sweet_spot = find_price_sweet_spot(
+    availability=85,
+    ad_sov=12,
+    competitor_price=750
+)
+
+print(f"\n  ✓ Sweet Spot Identified:")
+print(f"    Optimal Selling Price: ₹{sweet_spot['price']:.0f}")
+print(f"    At this price:")
+print(f"      - Optimal Discount: {sweet_spot['optimal_discount']:.1f}%")
+print(f"      - Expected Revenue: ₹{sweet_spot['revenue']/100000:.2f}L")
+
+print(f"\n  Price Sensitivity Analysis:")
+print(f"    - At ₹{sweet_spot['price']-50:.0f}: Revenue = ₹{price_analysis[price_analysis['price']==sweet_spot['price']-50]['revenue'].values[0]/100000:.2f}L")
+print(f"    - At ₹{sweet_spot['price']:.0f}: Revenue = ₹{sweet_spot['revenue']/100000:.2f}L ← OPTIMAL")
+if sweet_spot['price'] + 50 <= CONSTRAINTS['price_max']:
+    next_price_revenue = price_analysis[price_analysis['price']==sweet_spot['price']+50]['revenue'].values[0]/100000
+    print(f"    - At ₹{sweet_spot['price']+50:.0f}: Revenue = ₹{next_price_revenue:.2f}L")
+
+# ====================================================================
+# 8. DETERMINE DIMINISHING RETURNS THRESHOLD
+# ====================================================================
+
+print("\n[8/10] Determining when discount becomes useless...")
+
+def marginal_revenue_analysis(availability, ad_sov, competitor_price, fixed_price):
+    """
+    Calculate revenue gained per 1% discount increase
+    Find point where marginal revenue drops below threshold
+    """
+    
+    discount_range = np.arange(0, CONSTRAINTS['discount_max'] + 1, 1)
+    revenues = []
+    
+    for discount in discount_range:
+        revenue = predict_revenue(
+            discount=discount,
+            price=fixed_price,
+            availability=availability,
+            ad_sov=ad_sov,
+            competitor_price=competitor_price
+        )
+        revenues.append(revenue)
+    
+    # Calculate marginal revenue (first derivative)
+    marginal_revenues = np.diff(revenues)
+    
+    # Find useless point
+    useless_point = None
+    for i, mr in enumerate(marginal_revenues):
+        if mr < MARGINAL_REVENUE_THRESHOLD:
+            useless_point = discount_range[i]
+            break
+    
+    if useless_point is None:
+        useless_point = CONSTRAINTS['discount_max']
+    
+    return discount_range, revenues, marginal_revenues, useless_point
+
+# Analyze for different conditions
+conditions = [
+    {'avail': 95, 'ad': 15, 'comp': 750, 'price': 800, 'label': 'High Availability + High Ads'},
+    {'avail': 85, 'ad': 10, 'comp': 750, 'price': 800, 'label': 'Normal Availability + Normal Ads'},
+    {'avail': 65, 'ad': 5, 'comp': 750, 'price': 800, 'label': 'Low Availability + Low Ads'},
+]
+
+print("\n  Diminishing Returns Analysis:")
+print("  " + "="*100)
+
+useless_thresholds = {}
+
+for condition in conditions:
+    disc_range, revs, marg_revs, useless = marginal_revenue_analysis(
+        availability=condition['avail'],
+        ad_sov=condition['ad'],
+        competitor_price=condition['comp'],
+        fixed_price=condition['price']
+    )
+    
+    useless_thresholds[condition['label']] = {
+        'threshold': useless,
+        'discount_range': disc_range,
+        'revenues': revs,
+        'marginal_revenues': marg_revs
+    }
+    
+    print(f"\n  {condition['label']}:")
+    print(f"    Critical Threshold: {useless}%")
+    print(f"    → Beyond {useless}%, each additional 1% adds <₹{MARGINAL_REVENUE_THRESHOLD/1000}K")
+    
+    # Show marginal revenue schedule
+    print(f"\n    Marginal Revenue Schedule:")
+    for i in range(0, len(disc_range)-1, 5):
+        if i < len(marg_revs):
+            print(f"      At {disc_range[i]:.0f}% discount: +₹{marg_revs[i]/1000:.1f}K per additional 1%")
+
+# Overall recommendation
+avg_threshold = np.mean([v['threshold'] for v in useless_thresholds.values()])
+print(f"\n  ⚠️  OVERALL RECOMMENDATION:")
+print(f"      Average useless threshold: {avg_threshold:.0f}%")
+print(f"      NEVER exceed {avg_threshold:.0f}% discount under normal conditions")
+
+# ====================================================================
+# 9. UNDER/OVER-DISCOUNTING DIAGNOSTIC
+# ====================================================================
+
+print("\n[9/10] Creating discount health check tool...")
+
+def discount_health_check(current_discount, current_price, current_availability,
+                          current_ad_sov, competitor_price):
+    """
+    Compare current strategy to optimal and diagnose issues
+    """
+    
+    # Get current revenue
+    current_revenue = predict_revenue(
+        discount=current_discount,
+        price=current_price,
+        availability=current_availability,
+        ad_sov=current_ad_sov,
+        competitor_price=competitor_price
+    )
+    
+    # Get optimal strategy
+    optimal = optimize_strategy(
+        availability=current_availability,
+        competitor_price=competitor_price
+    )
+    
+    # Calculate gaps
+    discount_gap = current_discount - optimal['discount']
+    price_gap = current_price - optimal['price']
+    ad_sov_gap = current_ad_sov - optimal['ad_sov']
+    revenue_gap = optimal['revenue'] - current_revenue
+    
+    # Diagnosis
+    if abs(discount_gap) < 3:
+        discount_status = "✅ OPTIMAL"
+        discount_action = "Maintain current discount"
+    elif discount_gap > 5:
+        discount_status = "🚨 OVER-DISCOUNTING"
+        discount_action = f"Reduce discount by {discount_gap:.1f} points"
+    elif discount_gap < -5:
+        discount_status = "⚠️  UNDER-DISCOUNTING"
+        discount_action = f"Increase discount by {abs(discount_gap):.1f} points"
+    else:
+        discount_status = "⚠️  SLIGHT DEVIATION"
+        discount_action = f"Adjust discount by {discount_gap:+.1f} points"
+    
+    # Calculate marginal revenue at current discount
+    current_marginal = marginal_revenue_analysis(
+        current_availability, current_ad_sov, competitor_price, current_price
+    )[2]
+    
+    if current_discount > 0 and current_discount < len(current_marginal):
+        current_mr = current_marginal[int(current_discount)]
+    else:
+        current_mr = 0
+    
+    return {
+        'current': {
+            'discount': current_discount,
+            'price': current_price,
+            'ad_sov': current_ad_sov,
+            'revenue': current_revenue
+        },
+        'optimal': optimal,
+        'gaps': {
+            'discount': discount_gap,
+            'price': price_gap,
+            'ad_sov': ad_sov_gap,
+            'revenue': revenue_gap
+        },
+        'diagnosis': {
+            'discount_status': discount_status,
+            'discount_action': discount_action,
+            'marginal_revenue': current_mr
+        }
+    }
+
+# Example diagnostic
+print("\n  Example: Health Check for Current Strategy")
+print("  Current: 35% discount, ₹699 price, 85% availability, 10% Ad SOV")
+
+diagnostic = discount_health_check(
+    current_discount=35,
+    current_price=699,
+    current_availability=85,
+    current_ad_sov=10,
+    competitor_price=750
+)
+
+print(f"\n  {'='*100}")
+print(f"  DISCOUNT HEALTH CHECK")
+print(f"  {'='*100}")
+print(f"\n  CURRENT STRATEGY:")
+print(f"    Discount: {diagnostic['current']['discount']:.1f}%")
+print(f"    Selling Price: ₹{diagnostic['current']['price']:.0f}")
+print(f"    Ad SOV: {diagnostic['current']['ad_sov']:.1f}%")
+print(f"    Revenue: ₹{diagnostic['current']['revenue']/100000:.2f}L")
+print(f"\n  OPTIMAL STRATEGY:")
+print(f"    Discount: {diagnostic['optimal']['discount']:.1f}%")
+print(f"    Selling Price: ₹{diagnostic['optimal']['price']:.0f}")
+print(f"    Ad SOV: {diagnostic['optimal']['ad_sov']:.1f}%")
+print(f"    Revenue: ₹{diagnostic['optimal']['revenue']/100000:.2f}L")
+print(f"\n  DIAGNOSIS: {diagnostic['diagnosis']['discount_status']}")
+print(f"\n  IMPACT:")
+print(f"    Revenue Gap: ₹{diagnostic['gaps']['revenue']/100000:.2f}L/month ({diagnostic['gaps']['revenue']/diagnostic['current']['revenue']*100:.1f}%)")
+print(f"    Annual Impact: ₹{diagnostic['gaps']['revenue']*12/100000:.2f}L")
+print(f"    Marginal Revenue at Current Level: ₹{diagnostic['diagnosis']['marginal_revenue']/1000:.1f}K per point")
+print(f"\n  ACTION: {diagnostic['diagnosis']['discount_action']}")
+
+# ====================================================================
+# 10. CREATE COMPREHENSIVE VISUALIZATIONS
+# ====================================================================
+
+print("\n[10/10] Creating comprehensive visualization dashboard...")
+
+fig = plt.figure(figsize=(24, 16))
+fig.suptitle('Multi-Dimensional Optimization Results Dashboard', 
+             fontsize=20, fontweight='bold', y=0.995)
+
+# 1. Scenario Heatmap: Optimal Discount by Availability × Competitor Price
+ax1 = plt.subplot(3, 4, 1)
+pivot_discount = scenario_df.pivot(index='availability', 
+                                    columns='competitor_price', 
+                                    values='discount')
+sns.heatmap(pivot_discount, annot=True, fmt='.1f', cmap='RdYlGn_r', 
+            cbar_kws={'label': 'Optimal Discount %'}, ax=ax1)
+ax1.set_title('Optimal Discount %\n(Availability × Competitor Price)', 
+              fontweight='bold', fontsize=11)
+ax1.set_xlabel('Competitor Price (₹)', fontsize=10)
+ax1.set_ylabel('Availability %', fontsize=10)
+
+# 2. Scenario Heatmap: Optimal Price
+ax2 = plt.subplot(3, 4, 2)
+pivot_price = scenario_df.pivot(index='availability', 
+                                columns='competitor_price', 
+                                values='price')
+sns.heatmap(pivot_price, annot=True, fmt='.0f', cmap='viridis', 
+            cbar_kws={'label': 'Optimal Price (₹)'}, ax=ax2)
+ax2.set_title('Optimal Selling Price (₹)\n(Availability × Competitor Price)', 
+              fontweight='bold', fontsize=11)
+ax2.set_xlabel('Competitor Price (₹)', fontsize=10)
+ax2.set_ylabel('Availability %', fontsize=10)
+
+# 3. Scenario Heatmap: Expected Revenue
+ax3 = plt.subplot(3, 4, 3)
+pivot_revenue = scenario_df.pivot(index='availability', 
+                                  columns='competitor_price', 
+                                  values='revenue')
+pivot_revenue_lakhs = pivot_revenue / 100000
+sns.heatmap(pivot_revenue_lakhs, annot=True, fmt='.1f', cmap='YlGn', 
+            cbar_kws={'label': 'Revenue (₹L)'}, ax=ax3)
+ax3.set_title('Expected Revenue (₹L)\n(Availability × Competitor Price)', 
+              fontweight='bold', fontsize=11)
+ax3.set_xlabel('Competitor Price (₹)', fontsize=10)
+ax3.set_ylabel('Availability %', fontsize=10)
+
+# 4. Scenario Heatmap: Optimal Ad SOV
+ax4 = plt.subplot(3, 4, 4)
+pivot_ad = scenario_df.pivot(index='availability', 
+                             columns='competitor_price', 
+                             values='ad_sov')
+sns.heatmap(pivot_ad, annot=True, fmt='.1f', cmap='Blues', 
+            cbar_kws={'label': 'Optimal Ad SOV %'}, ax=ax4)
+ax4.set_title('Optimal Ad SOV %\n(Availability × Competitor Price)', 
+              fontweight='bold', fontsize=11)
+ax4.set_xlabel('Competitor Price (₹)', fontsize=10)
+ax4.set_ylabel('Availability %', fontsize=10)
+
+# 5. Price Sweet Spot Curve
+ax5 = plt.subplot(3, 4, 5)
+ax5.plot(price_analysis['price'], price_analysis['revenue']/100000, 
+         linewidth=2.5, color='darkgreen')
+ax5.axvline(sweet_spot['price'], color='red', linestyle='--', linewidth=2,
+            label=f"Sweet Spot: ₹{sweet_spot['price']:.0f}")
+ax5.scatter([sweet_spot['price']], [sweet_spot['revenue']/100000], 
+            color='red', s=200, zorder=5)
+ax5.set_xlabel('Selling Price (₹)', fontsize=10)
+ax5.set_ylabel('Expected Revenue (₹L)', fontsize=10)
+ax5.set_title('Price Sweet Spot Analysis\n(85% Avail, 12% Ad SOV, ₹750 Comp)', 
+              fontweight='bold', fontsize=11)
+ax5.legend(fontsize=9)
+ax5.grid(alpha=0.3)
+
+# 6. Discount Response Curve (High Availability)
+ax6 = plt.subplot(3, 4, 6)
+high_avail_data = useless_thresholds['High Availability + High Ads']
+ax6.plot(high_avail_data['discount_range'], 
+         np.array(high_avail_data['revenues'])/100000,
+         linewidth=2.5, color='blue', label='High Availability (95%)')
+ax6.axvline(high_avail_data['threshold'], color='red', linestyle='--', linewidth=2,
+            label=f"Useless beyond {high_avail_data['threshold']:.0f}%")
+ax6.set_xlabel('Discount %', fontsize=10)
+ax6.set_ylabel('Revenue (₹L)', fontsize=10)
+ax6.set_title('Discount Response Curve\n(High Availability Scenario)', 
+              fontweight='bold', fontsize=11)
+ax6.legend(fontsize=9)
+ax6.grid(alpha=0.3)
+
+# 7. Discount Response Curve (Low Availability)
+ax7 = plt.subplot(3, 4, 7)
+low_avail_data = useless_thresholds['Low Availability + Low Ads']
+ax7.plot(low_avail_data['discount_range'], 
+         np.array(low_avail_data['revenues'])/100000,
+         linewidth=2.5, color='orange', label='Low Availability (65%)')
+ax7.axvline(low_avail_data['threshold'], color='red', linestyle='--', linewidth=2,
+            label=f"Useless beyond {low_avail_data['threshold']:.0f}%")
+ax7.set_xlabel('Discount %', fontsize=10)
+ax7.set_ylabel('Revenue (₹L)', fontsize=10)
+ax7.set_title('Discount Response Curve\n(Low Availability Scenario)', 
+              fontweight='bold', fontsize=11)
+ax7.legend(fontsize=9)
+ax7.grid(alpha=0.3)
+
+# 8. Marginal Revenue Comparison
+ax8 = plt.subplot(3, 4, 8)
+for label, data in useless_thresholds.items():
+    ax8.plot(data['discount_range'][1:], 
+             np.array(data['marginal_revenues'])/1000,
+             linewidth=2, label=label)
+ax8.axhline(MARGINAL_REVENUE_THRESHOLD/1000, color='red', linestyle='--', 
+            linewidth=2, label=f'Threshold: ₹{MARGINAL_REVENUE_THRESHOLD/1000}K')
+ax8.set_xlabel('Discount %', fontsize=10)
+ax8.set_ylabel('Marginal Revenue (₹K per 1% discount)', fontsize=10)
+ax8.set_title('Marginal Revenue Analysis\n(Revenue Gained Per Discount Point)', 
+              fontweight='bold', fontsize=11)
+ax8.legend(fontsize=8)
+ax8.grid(alpha=0.3)
+
+# 9. Availability Impact on Optimal Discount
+ax9 = plt.subplot(3, 4, 9)
+for comp_price in [650, 750, 850]:
+    subset = scenario_df[scenario_df['competitor_price'] == comp_price]
+    ax9.plot(subset['availability'], subset['discount'], 
+             marker='o', linewidth=2, label=f'Comp: ₹{comp_price}')
+ax9.set_xlabel('Availability %', fontsize=10)
+ax9.set_ylabel('Optimal Discount %', fontsize=10)
+ax9.set_title('How Availability Affects Optimal Discount\n(by Competitor Price)', 
+              fontweight='bold', fontsize=11)
+ax9.legend(fontsize=9)
+ax9.grid(alpha=0.3)
+
+# 10. Competitor Price Impact on Our Price
+ax10 = plt.subplot(3, 4, 10)
+for avail in [65, 85, 95]:
+    subset = scenario_df[scenario_df['availability'] == avail]
+    ax10.plot(subset['competitor_price'], subset['price'], 
+              marker='s', linewidth=2, label=f'Avail: {avail}%')
+# Add 1:1 line
+comp_prices = scenario_df['competitor_price'].unique()
+ax10.plot(comp_prices, comp_prices, 'k--', linewidth=1.5, alpha=0.5, 
+          label='Match competitor')
+ax10.set_xlabel('Competitor Price (₹)', fontsize=10)
+ax10.set_ylabel('Optimal Our Price (₹)', fontsize=10)
+ax10.set_title('Competitive Pricing Response\n(Our Price vs Competitor)', 
+              fontweight='bold', fontsize=11)
+ax10.legend(fontsize=9)
+ax10.grid(alpha=0.3)
+
+# 11. Revenue Impact of Strategy Changes
+ax11 = plt.subplot(3, 4, 11)
+# Compare key scenarios
+key_scenarios_list = list(key_results.keys())
+revenues = [key_results[k]['revenue']/100000 for k in key_scenarios_list]
+colors = ['green' if 'High' in k and 'Intense' not in k else 'orange' if 'Low' in k else 'red' 
+          for k in key_scenarios_list]
+bars = ax11.barh(range(len(key_scenarios_list)), revenues, color=colors, alpha=0.7)
+ax11.set_yticks(range(len(key_scenarios_list)))
+ax11.set_yticklabels([k.replace(' + ', '\n') for k in key_scenarios_list], fontsize=8)
+ax11.set_xlabel('Expected Revenue (₹L)', fontsize=10)
+ax11.set_title('Revenue by Business Scenario\n(Optimized Strategies)', 
+              fontweight='bold', fontsize=11)
+ax11.grid(alpha=0.3, axis='x')
+
+# 12. Strategy Summary Table
+ax12 = plt.subplot(3, 4, 12)
+ax12.axis('off')
+
+# Create summary table
+summary_text = "OPTIMAL STRATEGY SUMMARY\n" + "="*50 + "\n\n"
+summary_text += "Scenario: Normal (85% Avail, ₹750 Comp)\n"
+summary_text += f"• Optimal Discount: {key_results['High Availability + Normal Competition']['discount']:.1f}%\n"
+summary_text += f"• Optimal Price: ₹{key_results['High Availability + Normal Competition']['price']:.0f}\n"
+summary_text += f"• Optimal Ad SOV: {key_results['High Availability + Normal Competition']['ad_sov']:.1f}%\n"
+summary_text += f"• Revenue: ₹{key_results['High Availability + Normal Competition']['revenue']/100000:.2f}L\n\n"
+
+summary_text += "CRITICAL THRESHOLDS:\n"
+summary_text += f"• High Avail: Stop at {useless_thresholds['High Availability + High Ads']['threshold']:.0f}% discount\n"
+summary_text += f"• Normal Avail: Stop at {useless_thresholds['Normal Availability + Normal Ads']['threshold']:.0f}% discount\n"
+summary_text += f"• Low Avail: Stop at {useless_thresholds['Low Availability + Low Ads']['threshold']:.0f}% discount\n\n"
+
+summary_text += "KEY INSIGHTS:\n"
+summary_text += f"• Price Sweet Spot: ₹{sweet_spot['price']:.0f}\n"
+summary_text += f"• Avg Useless Threshold: {avg_threshold:.0f}%\n"
+summary_text += f"• Never exceed {avg_threshold:.0f}% discount\n\n"
+
+summary_text += "CURRENT vs OPTIMAL (Example):\n"
+summary_text += f"• Current: 35% off, ₹699\n"
+summary_text += f"• Optimal: {diagnostic['optimal']['discount']:.1f}% off, ₹{diagnostic['optimal']['price']:.0f}\n"
+summary_text += f"• Revenue Gain: ₹{diagnostic['gaps']['revenue']/100000:.2f}L/mo\n"
+summary_text += f"• Annual Impact: ₹{diagnostic['gaps']['revenue']*12/100000:.2f}L"
+
+ax12.text(0.05, 0.95, summary_text, transform=ax12.transAxes,
+          fontsize=9, verticalalignment='top', fontfamily='monospace',
+          bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.3))
+
+plt.tight_layout()
+
+# Save charts
+try:
+    plt.savefig(OUTPUT_CHARTS_PATH, dpi=150, bbox_inches='tight')
+    print(f"  ✓ Charts saved to: {OUTPUT_CHARTS_PATH}")
+except Exception as e:
+    print(f"  ⚠️  Could not save charts: {e}")
+
+plt.show()
+
+# ====================================================================
+# 11. SAVE RESULTS
+# ====================================================================
+
+print("\n[11/11] Saving optimization results...")
+
+# Save scenario matrix to Excel
+try:
+    with pd.ExcelWriter(OUTPUT_SCENARIO_PATH, engine='openpyxl') as writer:
+        # Scenario matrix
+        scenario_df.to_excel(writer, sheet_name='Scenario_Matrix', index=False)
+        
+        # Key scenarios
+        key_scenarios_df = pd.DataFrame.from_dict(key_results, orient='index')
+        key_scenarios_df.to_excel(writer, sheet_name='Key_Scenarios')
+        
+        # Price analysis
+        price_analysis.to_excel(writer, sheet_name='Price_Sweet_Spot', index=False)
+        
+        # Diminishing returns
+        threshold_summary = pd.DataFrame({
+            'Scenario': list(useless_thresholds.keys()),
+            'Useless_Threshold_%': [v['threshold'] for v in useless_thresholds.values()]
+        })
+        threshold_summary.to_excel(writer, sheet_name='Useless_Thresholds', index=False)
+    
+    print(f"  ✓ Scenario matrix saved to: {OUTPUT_SCENARIO_PATH}")
+except Exception as e:
+    print(f"  ⚠️  Could not save Excel: {e}")
+
+# Save text report
+try:
+    report_lines = []
+    
+    report_lines.append("="*100)
+    report_lines.append("STEP 1.3: MULTI-DIMENSIONAL OPTIMIZATION RESULTS")
+    report_lines.append("="*100)
+    
+    report_lines.append("\n1. OPTIMAL STRATEGIES BY SCENARIO")
+    report_lines.append("-"*100)
+    
+    for scenario_name, result in key_results.items():
+        report_lines.append(f"\n{scenario_name}:")
+        report_lines.append(f"  Optimal Discount: {result['discount']:.1f}%")
+        report_lines.append(f"  Optimal Selling Price: ₹{result['price']:.0f}")
+        report_lines.append(f"  Optimal Ad SOV: {result['ad_sov']:.1f}%")
+        report_lines.append(f"  Expected Revenue: ₹{result['revenue']/100000:.2f}L")
+    
+    report_lines.append("\n\n2. PRICE SWEET SPOT ANALYSIS")
+    report_lines.append("-"*100)
+    report_lines.append(f"Optimal Selling Price: ₹{sweet_spot['price']:.0f}")
+    report_lines.append(f"At this price:")
+    report_lines.append(f"  - Optimal Discount: {sweet_spot['optimal_discount']:.1f}%")
+    report_lines.append(f"  - Expected Revenue: ₹{sweet_spot['revenue']/100000:.2f}L")
+    
+    report_lines.append("\n\n3. DIMINISHING RETURNS THRESHOLDS")
+    report_lines.append("-"*100)
+    for label, data in useless_thresholds.items():
+        report_lines.append(f"\n{label}:")
+        report_lines.append(f"  Discount becomes useless beyond: {data['threshold']:.0f}%")
+    
+    report_lines.append(f"\n\nOVERALL RECOMMENDATION:")
+    report_lines.append(f"  NEVER exceed {avg_threshold:.0f}% discount under normal conditions")
+    
+    report_lines.append("\n\n4. CURRENT STRATEGY DIAGNOSTIC (Example)")
+    report_lines.append("-"*100)
+    report_lines.append(f"Current Strategy: 35% discount, ₹699, 85% avail, 10% Ad SOV")
+    report_lines.append(f"Diagnosis: {diagnostic['diagnosis']['discount_status']}")
+    report_lines.append(f"Revenue Gap: ₹{diagnostic['gaps']['revenue']/100000:.2f}L/month")
+    report_lines.append(f"Annual Impact: ₹{diagnostic['gaps']['revenue']*12/100000:.2f}L")
+    report_lines.append(f"Action: {diagnostic['diagnosis']['discount_action']}")
+    
+    report_lines.append("\n\n5. KEY BUSINESS INSIGHTS")
+    report_lines.append("-"*100)
+    
+    # Calculate some key insights
+    high_vs_low_avail = (key_results['High Availability + Normal Competition']['revenue'] - 
+                         key_results['Low Availability + Normal Competition']['revenue']) / 100000
+    
+    report_lines.append(f"\nAvailability Impact:")
+    report_lines.append(f"  - High (90%) vs Low (65%) availability creates ₹{high_vs_low_avail:.2f}L revenue difference")
+    
+    intense_comp_impact = (key_results['High Availability + Normal Competition']['revenue'] - 
+                           key_results['High Availability + Intense Competition']['revenue']) / 100000
+    
+    report_lines.append(f"\nCompetitive Pressure:")
+    report_lines.append(f"  - Intense competition (₹650) vs normal (₹750) reduces revenue by ₹{abs(intense_comp_impact):.2f}L")
+    
+    report_lines.append("\n\n" + "="*100)
+    
+    with open(OUTPUT_OPTIMIZATION_PATH, 'w', encoding='utf-8') as f:
+        f.write("\n".join(report_lines))
+    
+    print(f"  ✓ Text report saved to: {OUTPUT_OPTIMIZATION_PATH}")
+    
+    # Print report to console
+    print("\n" + "\n".join(report_lines))
+    
+except Exception as e:
+    print(f"  ⚠️  Could not save text report: {e}")
+
+# ====================================================================
+# FINAL SUMMARY
+# ====================================================================
+
+print("\n" + "="*100)
+print("STEP 1.3 COMPLETE - MULTI-DIMENSIONAL OPTIMIZATION")
+print("="*100)
+
+print(f"\n✅ Optimization Successfully Completed!")
+
+print(f"\nFiles Generated:")
+print(f"  1. Optimization Report: {OUTPUT_OPTIMIZATION_PATH}")
+print(f"  2. Scenario Matrix: {OUTPUT_SCENARIO_PATH}")
+print(f"  3. Visualization Dashboard: {OUTPUT_CHARTS_PATH}")
+
+print(f"\nKey Outputs:")
+print(f"  • {len(scenario_results)} scenarios optimized")
+print(f"  • {len(key_results)} key business scenarios analyzed")
+print(f"  • Price sweet spot identified: ₹{sweet_spot['price']:.0f}")
+print(f"  • Average discount threshold: {avg_threshold:.0f}%")
+
+print(f"\nYou can now:")
+print(f"  1. Use the scenario matrix for decision-making")
+print(f"  2. Implement optimal strategies by business condition")
+print(f"  3. Monitor actual performance vs predicted")
+print(f"  4. Proceed to Step 1.4: Enhanced Validation")
+
+print("\n" + "="*100)
