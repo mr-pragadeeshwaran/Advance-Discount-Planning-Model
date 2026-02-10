@@ -3,85 +3,84 @@ Building Quick commerce discount model
 
 ## Step 1.1
 
-What This Code Does:
-Core Functions:
+### What This Code Does:
 
-Loads and inspects your Excel data with proper error handling
-Separates 24 Mantra Organic from competitors automatically
-Checks data completeness for all critical variables
-Analyzes variable distributions (discount, availability, revenue, etc.)
-Detects correlations and confounding between variables
-Analyzes competitor pricing and creates benchmark variables
-Identifies red flags (insufficient data, missing values, confounding)
-Creates a comprehensive visualization dashboard (12 charts)
-Generates a quality score and decision (Proceed/Caution/Stop)
-Saves detailed reports in text format
-Exports processed data ready for modeling in Step 1.2
+#### Core Functions:
 
-Key Outputs:
+- Loads and inspects your Excel data with proper error handling
+- Separates 24 Mantra Organic from competitors automatically
+- Checks data completeness for all critical variables
+- Analyzes variable distributions (discount, availability, revenue, etc.)
+- Detects correlations and confounding between variables
+- Analyzes competitor pricing and creates benchmark variables
+- Identifies red flags (insufficient data, missing values, confounding)
+- Creates a comprehensive visualization dashboard (12 charts)
+- Generates a quality score and decision (Proceed/Caution/Stop)
+- Saves detailed reports in text format
+- Exports processed data ready for modeling in Step 1.2
 
-Console Report: Detailed analysis printed to screen
-Quality Dashboard: Visual charts saved as PNG
-Text Report: Comprehensive findings saved as TXT
-Processed Data: Excel file with competitor benchmarks merged
+#### Key Outputs:
 
-Decision Logic:
+- **Console Report**: Detailed analysis printed to screen
+- **Quality Dashboard**: Visual charts saved as PNG
+- **Text Report**: Comprehensive findings saved as TXT
+- **Processed Data**: Excel file with competitor benchmarks merged
 
-✅ GREEN (Proceed): 100+ records, <2 red flags, 60+ quality score
-⚠️ YELLOW (Caution): 50-100 records, some issues, 40-60 score
-🛑 RED (Stop): <50 records or severe quality issues
+#### Decision Logic:
 
-Simply run this in your Jupyter notebook, and it will tell you whether your data is ready for the optimization model!
+- ✅ **GREEN (Proceed)**: 100+ records, &lt;2 red flags, 60+ quality score
+- ⚠️ **YELLOW (Caution)**: 50-100 records, some issues, 40-60 score
+- 🛑 **RED (Stop)**: &lt;50 records or severe quality issues
 
+&gt; Simply run this in your Jupyter notebook, and it will tell you whether your data is ready for the optimization model!
+
+---
 
 ## Step 1.2
-What This Code Does:
-Core Functionality:
 
-Loads processed data from Step 1.1 (or original if needed)
-Prepares modeling dataset with complete cases only
-Builds baseline linear model for comparison
-Constructs enhanced polynomial model with:
+### What This Code Does:
 
-Discount (linear + quadratic + cubic)
-Selling Price (linear + quadratic)
-Availability (linear + quadratic)
-Ad SOV (linear + quadratic)
-All SOV variables
-Competitor price
-4 key interaction terms
+#### Core Functionality:
 
+- Loads processed data from Step 1.1 (or original if needed)
+- Prepares modeling dataset with complete cases only
+- Builds baseline linear model for comparison
+- Constructs enhanced polynomial model with:
+  - Discount (linear + quadratic + cubic)
+  - Selling Price (linear + quadratic)
+  - Availability (linear + quadratic)
+  - Ad SOV (linear + quadratic)
+  - All SOV variables
+  - Competitor price
+  - 4 key interaction terms
 
-Interprets coefficients with business context
-Performs sanity checks on coefficient signs
-Runs diagnostic tests (normality, autocorrelation, multicollinearity, heteroscedasticity)
-Creates 9 diagnostic visualizations
-Saves comprehensive report with all results
-Exports model object for use in Step 1.3
+- Interprets coefficients with business context
+- Performs sanity checks on coefficient signs
+- Runs diagnostic tests (normality, autocorrelation, multicollinearity, heteroscedasticity)
+- Creates 9 diagnostic visualizations
+- Saves comprehensive report with all results
+- Exports model object for use in Step 1.3
 
-Key Outputs:
+#### Key Outputs:
 
-Model Performance Metrics (R², Adj R², AIC, BIC)
-Coefficient Interpretation with business meaning
-Sanity Check Results (pass/warning/fail)
-Statistical Diagnostics (VIF, Durbin-Watson, etc.)
-Diagnostic Charts (9 plots showing model fit quality)
-Comprehensive Text Report
-Pickled Model Object for optimization
+- Model Performance Metrics (R², Adj R², AIC, BIC)
+- Coefficient Interpretation with business meaning
+- Sanity Check Results (pass/warning/fail)
+- Statistical Diagnostics (VIF, Durbin-Watson, etc.)
+- Diagnostic Charts (9 plots showing model fit quality)
+- Comprehensive Text Report
+- Pickled Model Object for optimization
 
-Business Insights You'll Get:
+#### Business Insights You'll Get:
 
-Effect of each 1% discount on revenue
-Whether diminishing returns exist
-How availability impacts discount effectiveness
-Whether ads amplify discounts
-Competitive price sensitivity
-Interaction effects (discount works better with high availability, etc.)
+- Effect of each 1% discount on revenue
+- Whether diminishing returns exist
+- How availability impacts discount effectiveness
+- Whether ads amplify discounts
+- Competitive price sensitivity
+- Interaction effects (discount works better with high availability, etc.)
 
-Run this after Step 1.1, and you'll have a complete model ready for optimization in Step 1.3!
-
-
-
+&gt; Run this after Step 1.1, and you'll have a complete model ready for optimization in Step 1.3!
 
 # STEP 1.3 OPTIMIZATION - COMPLETE EXPLANATION
 
