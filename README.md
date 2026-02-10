@@ -1,8 +1,40 @@
 # Advance-Discount-Planning-Model
 Building Quick commerce discount model
 
+## Step 1.1
+
+What This Code Does:
+Core Functions:
+
+Loads and inspects your Excel data with proper error handling
+Separates 24 Mantra Organic from competitors automatically
+Checks data completeness for all critical variables
+Analyzes variable distributions (discount, availability, revenue, etc.)
+Detects correlations and confounding between variables
+Analyzes competitor pricing and creates benchmark variables
+Identifies red flags (insufficient data, missing values, confounding)
+Creates a comprehensive visualization dashboard (12 charts)
+Generates a quality score and decision (Proceed/Caution/Stop)
+Saves detailed reports in text format
+Exports processed data ready for modeling in Step 1.2
+
+Key Outputs:
+
+Console Report: Detailed analysis printed to screen
+Quality Dashboard: Visual charts saved as PNG
+Text Report: Comprehensive findings saved as TXT
+Processed Data: Excel file with competitor benchmarks merged
+
+Decision Logic:
+
+✅ GREEN (Proceed): 100+ records, <2 red flags, 60+ quality score
+⚠️ YELLOW (Caution): 50-100 records, some issues, 40-60 score
+🛑 RED (Stop): <50 records or severe quality issues
+
+Simply run this in your Jupyter notebook, and it will tell you whether your data is ready for the optimization model!
 
 
+## Step 1.2
 What This Code Does:
 Core Functionality:
 
